@@ -894,10 +894,13 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
     // Wide enough for Alaska (Aleutians shifted west of -180) and Hawaii, as on /maps.
     const MAX_BOUNDS: [[number, number], [number, number]] = [[15, -192], [73, -60]];
     const BOX_COLOR = '#0E7265';
+    const COUNTY_LINE = '#64748B';
+    const STATE_LINE = '#334155';
 
     let chosenBox: BoxArea | null = null;
     // True while a box from the URL is still being worked out, so the URL keeps it.
     let boxLoading = false;
+    let boundaries: Promise<Boundaries> | null = null;
     let countyShapes: Promise<CountyShape[]> | null = null;
     let mapReady: Promise<MapView> | null = null;
 
@@ -931,15 +934,31 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       geometry: CountyGeometry | null;
     }
 
-    function loadCounties(): Promise<CountyShape[]> {
-      countyShapes ??= (async () => {
-        const [{ feature }, response] = await Promise.all([
+    interface Boundaries {
+      topology: { objects: { states: unknown; counties: unknown } };
+      topojson: typeof import('topojson-client');
+    }
+
+    /** The county and state TopoJSON (the /maps page's file), fetched once. */
+    function loadBoundaries(): Promise<Boundaries> {
+      boundaries ??= (async () => {
+        const [topojson, response] = await Promise.all([
           import('topojson-client'),
           fetch(mapEl?.dataset.boundaries ?? ''),
         ]);
         if (!response.ok) throw new Error(`The county boundaries could not load (HTTP ${response.status}).`);
-        const topology = await response.json();
-        const collection = feature(topology, topology.objects.counties) as unknown as { features: CountyFeature[] };
+        return { topology: await response.json(), topojson };
+      })();
+      boundaries.catch(() => (boundaries = null));
+      return boundaries;
+    }
+
+    function loadCounties(): Promise<CountyShape[]> {
+      countyShapes ??= (async () => {
+        const { topology, topojson } = await loadBoundaries();
+        const collection = topojson.feature(topology as never, topology.objects.counties as never) as unknown as {
+          features: CountyFeature[];
+        };
         return collection.features.map((f) => ({
           geoid: String(f.id),
           label: `${f.properties.name}, ${f.properties.state}`,
@@ -974,6 +993,22 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       map.fitBounds(LOWER_48);
       // The panel can change size (the phone filter drawer opening, the window resizing).
       new ResizeObserver(() => map.invalidateSize()).observe(el);
+
+      // County and state lines, always on, so people can tell where they are before drawing.
+      // Thin and see-through, so the base map still shows. Each shared border is drawn once.
+      void loadBoundaries()
+        .then(({ topology, topojson }) => {
+          const { counties, states } = topology.objects;
+          L.geoJSON(topojson.mesh(topology as never, counties as never, (a, b) => a !== b), {
+            style: { color: COUNTY_LINE, weight: 0.6, opacity: 0.6, fill: false },
+            interactive: false,
+          }).addTo(map);
+          L.geoJSON(topojson.mesh(topology as never, states as never), {
+            style: { color: STATE_LINE, weight: 1.2, opacity: 0.8, fill: false },
+            interactive: false,
+          }).addTo(map);
+        })
+        .catch((error: Error) => setMapStatus(error.message));
 
       const boxStyle = { color: BOX_COLOR, weight: 2, fillColor: BOX_COLOR, fillOpacity: 0.1, interactive: false };
       let boxLayer: { remove(): void } | null = null;
@@ -1066,7 +1101,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
               .map((county) => ({ type: 'Feature', properties: {}, geometry: county.geometry }));
             countyLayer = L.geoJSON(
               { type: 'FeatureCollection', features },
-              { style: { color: '#64748B', weight: 1, fillColor: BOX_COLOR, fillOpacity: 0.08 }, interactive: false }
+              { style: { color: BOX_COLOR, weight: 1, opacity: 0.7, fillColor: BOX_COLOR, fillOpacity: 0.08 }, interactive: false }
             ).addTo(map);
           });
           boxLayer = L.rectangle(bounds, boxStyle).addTo(map);

@@ -234,7 +234,9 @@ one drag (mouse, pen or finger) draws the box, and the catalog filters to it, li
 draw-a-box. Escape or "Cancel drawing" stops drawing, and "Clear box" or the chip removes it.
 
 Leaflet (from unpkg, as on `/maps`) and the county TopoJSON load only once the map is opened,
-or when the page opens with `?box=`. The logic is in `src/lib/data/boxSearch.ts`, tested in
+or when the page opens with `?box=`. County and state lines are always drawn over the base map
+(thin, see-through, one line per shared border), so people can tell where they are before
+drawing; the counties a box touches are tinted once it's drawn. The logic is in `src/lib/data/boxSearch.ts`, tested in
 `tests/boxSearch.test.ts`:
 
 1. `countiesInBox` finds the counties whose shapes the box touches, and those it holds whole,
