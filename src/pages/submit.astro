@@ -3,8 +3,6 @@ import Layout from '@layouts/Layout.astro';
 import { withBasePath } from '@lib/paths';
 import { GEOGRAPHY_LEVELS } from '@lib/submission/geography.mjs';
 
-// Read search params to detect Netlify Forms success redirect
-const submitted = Astro.url.searchParams.get('submitted') === 'true';
 
 // Mirrors the categories in backend/pythonscripts/tagdataset.py's TAG_RULES.
 // Subcategories are curated, human-readable labels derived from that file's
@@ -57,12 +55,12 @@ const THEME_GROUPS = [
     </header>
 
     <!-- Success banner (shown after Netlify redirect) -->
-    {submitted && (
-      <div class="success-banner" role="alert">
+    <!-- Shown by the script below after Netlify Forms sends the visitor back with ?submitted=true.
+         The page is prebuilt, so the build can't see the query string. -->
+    <div id="submit-success" class="success-banner" role="alert" hidden>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
         <span>Submission received — thank you! We'll review your suggested dataset shortly.</span>
       </div>
-    )}
 
     <div class="submit-body">
       <!-- Submission form (Netlify Forms) -->
@@ -458,6 +456,10 @@ const THEME_GROUPS = [
   }
 
   /* ── Success banner ──────────────────── */
+  .success-banner[hidden] {
+    display: none;
+  }
+
   .success-banner {
     display: flex;
     align-items: center;
@@ -906,6 +908,10 @@ const THEME_GROUPS = [
 
 <script>
   import { geographyProblem } from '@lib/submission/geography.mjs';
+
+  if (new URLSearchParams(window.location.search).get('submitted') === 'true') {
+    document.getElementById('submit-success')?.removeAttribute('hidden');
+  }
 
   // The form is novalidate (for its own styling), so check it here before Netlify Forms gets it.
   const form = document.getElementById('submit-form') as HTMLFormElement | null;

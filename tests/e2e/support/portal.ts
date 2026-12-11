@@ -34,6 +34,8 @@ const vocabulary = createVocabulary({
   counties: [
     { geoid: '47093', name: 'Knox County', state: 'TN' },
     { geoid: '47001', name: 'Anderson County', state: 'TN' },
+    // No library yet: for registering a new one (tests/e2e/librarian-flows.spec.ts).
+    { geoid: '47009', name: 'Blount County', state: 'TN' },
   ],
 });
 
@@ -206,4 +208,15 @@ export async function openPortal(
 /** The nf_jwt cookie the browser holds for the site, if any. */
 export async function loginCookie(page: Page, baseURL: string) {
   return (await page.context().cookies(baseURL)).find((c) => c.name === 'nf_jwt')?.value ?? null;
+}
+
+/**
+ * Netlify serves the one edit page at /web/librarian/<slug>/edit/ (netlify.toml); astro dev
+ * doesn't, so links to that address would 404 in these tests. Serve it the way Netlify does.
+ */
+export async function serveNetlifyRewrites(page: Page, baseURL: string) {
+  await page.route(/\/web\/librarian\/[^/]+\/edit\/?(\?.*)?$/, async (route) => {
+    const response = await route.fetch({ url: `${baseURL}/web/librarian/edit/` });
+    await route.fulfill({ response });
+  });
 }
