@@ -183,16 +183,17 @@ function yamlQuote(value) {
 }
 
 /**
- * One coverage entry as a frontmatter flow mapping. Tract and zip (ZCTA) entries keep
- * the `counties` the backend export lists, so the site matches them to libraries
- * without a crosswalk of its own.
+ * One coverage entry as a frontmatter flow mapping. Place, tract and zip (ZCTA) entries
+ * keep the `counties` the backend export lists, so the site matches them to libraries
+ * without a crosswalk of its own, and a place keeps its Census `name`.
  */
 export function coverageLine(c) {
   const geoid = yamlQuote(c.geoid ?? c.fips ?? 'US');
+  const name = c.level === 'place' && c.name ? `, name: ${yamlQuote(c.name)}` : '';
   const counties = Array.isArray(c.counties) && c.counties.length
     ? `, counties: [${c.counties.map((county) => yamlQuote(county)).join(', ')}]`
     : '';
-  return `  - { level: ${yamlQuote(c.level)}, geoid: ${geoid}${counties} }`;
+  return `  - { level: ${yamlQuote(c.level)}, geoid: ${geoid}${name}${counties} }`;
 }
 
 function buildMarkdown(source) {

@@ -32,8 +32,8 @@ const datasets = entries
     href: catalogEntryHref(entry.data),
     label: coverageLabel(entry.data.coverage, index),
     national: isNational(entry.data.coverage),
-    // Tract or ZIP coverage shades whole counties but describes only part of each.
-    partial: entry.data.coverage.some((c) => c.level === 'tract' || c.level === 'zip'),
+    // City, tract or ZIP coverage shades whole counties but describes only part of each.
+    partial: entry.data.coverage.some((c) => c.level === 'place' || c.level === 'tract' || c.level === 'zip'),
     dataLevel: granularityLabel(entry.data.granularity),
   }))
   .sort((a, b) => a.title.localeCompare(b.title));
@@ -323,7 +323,7 @@ const mapData = {
           noteEl.textContent = dataset.national
             ? 'This is a national dataset: it covers the whole United States, every county in all 50 states and DC.'
             : `${dataset.label}: ${plural(highlighted.size, 'county', 'counties')}.` +
-              (dataset.partial ? ' Its census tracts or ZIP codes cover part of each shaded county.' : '');
+              (dataset.partial ? ' Its cities, census tracts or ZIP codes cover part of each shaded county.' : '');
           return;
         }
         const title = document.createElement('span');

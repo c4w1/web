@@ -72,3 +72,10 @@ test('coverageLine keeps the counties of tract and zip coverage in the frontmatt
     '  - { level: "zip", geoid: "37801", counties: ["47009", "47123"] }'
   );
 });
+
+test('coverageLine keeps the name and counties of place (city or town) coverage', () => {
+  assert.equal(
+    coverageLine({ level: 'place', geoid: '4725760', name: 'Farragut town', counties: ['47093', '47105'] }),
+    '  - { level: "place", geoid: "4725760", name: "Farragut town", counties: ["47093", "47105"] }'
+  );
+});

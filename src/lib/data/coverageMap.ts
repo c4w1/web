@@ -2,7 +2,8 @@
  * Pure coverage logic for the /maps page.
  *
  * Coverage is defined by codes only (see backend source_coverage): a dataset
- * covers the nation, whole states, single counties, census tracts or ZCTAs.
+ * covers the nation, whole states, single counties, cities and towns (Census
+ * places), census tracts or ZCTAs.
  * Boundary geometry is for display; nothing here intersects shapes. The map
  * draws counties only (tract and ZCTA boundaries are far too large to ship).
  *
@@ -10,6 +11,8 @@
  *   nation -> every county in the boundary data
  *   state  -> every county whose GEOID starts with that state FIPS
  *   county -> that county
+ *   place  -> every county the city or town lies in (the `counties` the backend
+ *             export lists from the Census place files)
  *   tract  -> the county it lies in (its first 5 digits)
  *   zip    -> every county the ZCTA lies in (the `counties` the backend export
  *             lists from its Census crosswalk), so a ZCTA that crosses county
@@ -55,7 +58,14 @@ export interface UnknownCoverage {
 const LABEL_LIMIT = 3;
 
 // Most local first when listing the datasets that cover a county.
-const LEVEL_RANK: Record<CoverageEntry['level'], number> = { tract: 0, zip: 0, county: 1, state: 2, nation: 3 };
+const LEVEL_RANK: Record<CoverageEntry['level'], number> = {
+  place: 0,
+  tract: 0,
+  zip: 0,
+  county: 1,
+  state: 2,
+  nation: 3,
+};
 const PART_OF_COUNTY = 0;
 
 export function buildBoundaryIndex(states: BoundaryArea[], counties: BoundaryArea[]): BoundaryIndex {
@@ -105,7 +115,7 @@ export function countsByCounty(datasets: CoverageDataset[], index: BoundaryIndex
 }
 
 /**
- * How locally a dataset covers a county (0 tract or zip, 1 county, 2 state, 3 nation),
+ * How locally a dataset covers a county (0 place, tract or zip, 1 county, 2 state, 3 nation),
  * or null if it doesn't.
  */
 function coverageRank(coverage: CoverageEntry[], countyGeoid: string): number | null {
@@ -148,7 +158,14 @@ function entryLabel(entry: CoverageEntry, index: BoundaryIndex): string {
   if (entry.level === 'zip') {
     return `ZIP ${entry.geoid} (${entryCounties(entry).map((c) => countyName(c, index)).join('; ')})`;
   }
+  if (entry.level === 'place') return placeName(entry, index);
   return countyName(entry.geoid, index);
+}
+
+/** A city or town with its state, e.g. "Knoxville city, TN". */
+export function placeName(entry: CoverageEntry, index: BoundaryIndex): string {
+  const state = index.states.get(entry.geoid.slice(0, 2))?.state ?? entry.geoid.slice(0, 2);
+  return `${entry.name ?? `Place ${entry.geoid}`}, ${state}`;
 }
 
 /** Tracts grouped by county, e.g. "3 tracts in Knox County, TN", in county order. */
@@ -165,7 +182,7 @@ function tractLabels(tracts: CoverageEntry[], index: BoundaryIndex): string[] {
 
 /**
  * e.g. "National", "Statewide (TN)", "Knox County, TN", "Knox County, TN; Blount County, TN",
- * "3 tracts in Knox County, TN", "ZIP 37801 (Blount County, TN; Monroe County, TN)".
+ * "Knoxville city, TN", "3 tracts in Knox County, TN", "ZIP 37801 (Blount County, TN; Monroe County, TN)".
  * Broadest first; tracts are grouped by county.
  */
 export function coverageLabel(coverage: CoverageEntry[], index: BoundaryIndex): string {
@@ -174,7 +191,7 @@ export function coverageLabel(coverage: CoverageEntry[], index: BoundaryIndex): 
   const byLevel = (level: CoverageEntry['level']) =>
     coverage.filter((entry) => entry.level === level).sort((a, b) => a.geoid.localeCompare(b.geoid));
   const all = [
-    ...[...byLevel('state'), ...byLevel('county')].map((entry) => entryLabel(entry, index)),
+    ...[...byLevel('state'), ...byLevel('county'), ...byLevel('place')].map((entry) => entryLabel(entry, index)),
     ...tractLabels(byLevel('tract'), index),
     ...byLevel('zip').map((entry) => entryLabel(entry, index)),
   ];
@@ -184,8 +201,9 @@ export function coverageLabel(coverage: CoverageEntry[], index: BoundaryIndex): 
 }
 
 /**
- * How a dataset covers one county, for the map's county panel. Tract and ZIP data
- * covers only part of a county, so the label says how much ("2 tracts in this county",
+ * How a dataset covers one county, for the map's county panel. City, tract and ZIP data
+ * covers only part of a county, so the label says how much ("Knoxville city, TN",
+ * "2 tracts in this county",
  * "ZIP 37801, which crosses into other counties"). Otherwise it is the dataset's
  * coverage label.
  */
@@ -195,7 +213,10 @@ export function coverageInCounty(coverage: CoverageEntry[], countyGeoid: string,
     coverage.filter((entry) => entry.level === level && entryCounties(entry).includes(countyGeoid));
   const tracts = here('tract').length;
   const zips = here('zip');
-  const parts: string[] = [];
+  const parts: string[] = here('place').map((entry) => {
+    const crosses = entryCounties(entry).length > 1;
+    return `${placeName(entry, index)}${crosses ? ', which crosses into other counties' : ''}`;
+  });
   if (tracts > 0) parts.push(`${plural(tracts, 'tract')} in this county`);
   if (zips.length === 1) {
     const crosses = entryCounties(zips[0]).length > 1;
@@ -206,12 +227,20 @@ export function coverageInCounty(coverage: CoverageEntry[], countyGeoid: string,
   return parts.join('; ');
 }
 
-/** Whether a tract or zip entry is well formed and every county it lists is known. */
+const SUB_COUNTY_PATTERN: Partial<Record<CoverageEntry['level'], RegExp>> = {
+  place: /^\d{7}$/,
+  tract: /^\d{11}$/,
+  zip: /^\d{5}$/,
+};
+
+/** Whether a place, tract or zip entry is well formed and every county it lists is known. */
 export function knownSubCounty(entry: CoverageEntry, isCounty: (geoid: string) => boolean): boolean {
-  const pattern = entry.level === 'tract' ? /^\d{11}$/ : /^\d{5}$/;
-  if (!pattern.test(entry.geoid)) return false;
+  const pattern = SUB_COUNTY_PATTERN[entry.level];
+  if (!pattern || !pattern.test(entry.geoid)) return false;
   const counties = entryCounties(entry);
   if (entry.level === 'tract' && !counties.every((c) => c === entry.geoid.slice(0, 5))) return false;
+  // A place lies in one state, so every county it lists is in that state.
+  if (entry.level === 'place' && !counties.every((c) => c.startsWith(entry.geoid.slice(0, 2)))) return false;
   return counties.length > 0 && counties.every(isCounty);
 }
 

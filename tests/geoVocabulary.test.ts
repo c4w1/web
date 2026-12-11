@@ -86,3 +86,11 @@ test('the committed vocabulary is the 2025 county list (Connecticut planning reg
   assert.equal(vocabulary.county('09001'), null);
   assert.equal(vocabulary.county('09110')?.state, 'CT');
 });
+
+test('place (city or town) coverage is checked by the counties it lists, all in its own state', () => {
+  assert.equal(isKnownCoverage(fixture, { level: 'place', geoid: '4740000', counties: ['47093'] }), true);
+  assert.equal(isKnownCoverage(fixture, { level: 'place', geoid: '40000', counties: ['47093'] }), false);
+  assert.equal(isKnownCoverage(fixture, { level: 'place', geoid: '4740000' }), false);
+  assert.equal(isKnownCoverage(fixture, { level: 'place', geoid: '4740000', counties: ['21111'] }), false);
+  assert.equal(isKnownCoverage(fixture, { level: 'place', geoid: '4740000', counties: ['47999'] }), false);
+});

@@ -5,6 +5,7 @@ import { canAudienceAccess, extractPedagogicalTags, type AudienceRole } from '@l
 import { catalogEntryHref, withBasePath } from '@lib/paths';
 import { entryCounties, type CoverageEntry } from '@lib/data/communityFilter';
 import { buildBoundaryIndex } from '@lib/data/coverageMap';
+import { placeOptions } from '@lib/data/placeSearch';
 import vocabulary from '@data/geo-vocabulary.json';
 
 const resources = await getCollection('master-library');
@@ -175,7 +176,7 @@ const visiblePedagogicalGroups = pedagogicalGroups;
 // same meaning as the /maps page:
 //   nation -> matches every state and county
 //   state  -> matches that state and every county in it
-//   county, tract, zip -> match their county (a ZIP can span several) and that county's state
+//   county, place, tract, zip -> match their county (a city or ZIP can span several) and that county's state
 // geo-vocabulary.json lists states with `usps`; BoundaryArea wants the USPS code in `state`.
 const boundaryIndex = buildBoundaryIndex(
   vocabulary.states.map((s) => ({ geoid: s.geoid, name: s.name, state: s.usps })),
@@ -188,8 +189,11 @@ const countyTitle = (geoid: string) => {
   return county ? `${county.name}, ${county.state}` : `County ${geoid}`;
 };
 
+const coverageOf = (resource: (typeof resources)[number]) =>
+  ((resource.data as { coverage?: CoverageEntry[] }).coverage ?? []) as CoverageEntry[];
+
 function getGeoTags(resource: (typeof resources)[number]) {
-  const coverage = ((resource.data as { coverage?: CoverageEntry[] }).coverage ?? []) as CoverageEntry[];
+  const coverage = coverageOf(resource);
   const national = coverage.some((entry) => entry.level === 'nation');
   const states = new Set<string>();
   const statewide = new Set<string>();
@@ -202,7 +206,7 @@ function getGeoTags(resource: (typeof resources)[number]) {
         states.add(state);
         statewide.add(state);
       }
-    } else if (entry.level === 'county' || entry.level === 'tract' || entry.level === 'zip') {
+    } else if (entry.level === 'county' || entry.level === 'place' || entry.level === 'tract' || entry.level === 'zip') {
       for (const geoid of entryCounties(entry)) {
         const state = stateLabel(geoid.slice(0, 2));
         if (!state) continue;
@@ -250,8 +254,24 @@ function getGeoAttrs(resource: (typeof resources)[number]) {
     states: geo.states.join('|'),
     statewide: geo.statewide.join('|'),
     counties: geo.counties.map((c) => `${c.state}::${c.county}`).join('|'),
+    // Coverage codes for the place search (see src/lib/data/placeSearch.ts).
+    coverage: JSON.stringify(
+      coverageOf(resource).map(({ level, geoid, counties }) => (counties ? { level, geoid, counties } : { level, geoid }))
+    ),
   };
 }
+
+// Place search: every state and county, plus each city or town that a dataset covers.
+const placeSearchOptions = placeOptions(boundaryIndex, resources.map(coverageOf));
+// Written as one HTML string: about 3,200 options, so each one stays as small as it can.
+const escapeAttr = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const placeSearchHtml = placeSearchOptions
+  .map((option) => {
+    const counties = option.kind === 'place' ? ` data-counties="${option.counties.join('|')}"` : '';
+    return `<option value="${escapeAttr(option.label)}" data-geoid="${option.geoid}"${counties}></option>`;
+  })
+  .join('');
 
 // Number of options shown before "See more"
 const FILTER_LIMIT = 5;
@@ -266,6 +286,9 @@ function getResourceAudiences(resource: (typeof resources)[number]): string {
 }
 
 const suggestionHref = withBasePath('/submit');
+
+// Map search reads the same county boundaries as the /maps page, only once it's opened.
+const boundariesUrl = withBasePath('/geo/boundaries/us-2025-20m.topo.json');
 
 function formatDate(date: Date | undefined): string {
   if (!date) return 'Not specified';
@@ -327,6 +350,62 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
               <!-- Geographic -->
               <div class="filter-group" role="group" aria-labelledby="fg-geographic">
                 <h3 class="filter-group-title" id="fg-geographic">Geographic</h3>
+                <div class="place-search">
+                  <label class="place-search-label" for="place-search-input">Search by place</label>
+                  <input
+                    id="place-search-input"
+                    class="place-search-input"
+                    type="search"
+                    list="place-search-options"
+                    placeholder="City, county or state"
+                    autocomplete="off"
+                    enterkeyhint="search"
+                    aria-describedby="place-search-hint"
+                  />
+                  <datalist id="place-search-options" set:html={placeSearchHtml} />
+                  <p class="place-search-hint" id="place-search-hint" role="status" hidden>
+                    No state, county or city by that name yet.
+                  </p>
+                  <div class="map-search">
+                    <button
+                      type="button"
+                      class="map-search-toggle"
+                      id="map-search-toggle"
+                      aria-expanded="false"
+                      aria-controls="map-search-panel"
+                    >
+                      Search on map
+                    </button>
+                    <div class="map-search-panel" id="map-search-panel" hidden>
+                      <div
+                        class="map-search-map"
+                        id="map-search-map"
+                        data-boundaries={boundariesUrl}
+                        aria-label="Map for choosing an area. Press Draw a box, then drag across the map."
+                      ></div>
+                      <div class="map-search-actions">
+                        <button type="button" class="map-search-button" id="map-draw" aria-pressed="false">
+                          Draw a box
+                        </button>
+                        <button type="button" class="map-search-button" id="map-clear" disabled>
+                          Clear box
+                        </button>
+                      </div>
+                      <p class="map-search-status" id="map-search-status" role="status"></p>
+                    </div>
+                  </div>
+                  <fieldset class="place-scope">
+                    <legend class="place-scope-legend">Show datasets that</legend>
+                    <label class="filter-check">
+                      <input type="radio" name="placeScope" value="overlap" checked />
+                      <span>Cover any part of it</span>
+                    </label>
+                    <label class="filter-check">
+                      <input type="radio" name="placeScope" value="within" />
+                      <span>Cover only places inside it</span>
+                    </label>
+                  </fieldset>
+                </div>
                 {geoStates.length === 0 ? (
                   <p class="filter-empty">No geographic tags yet.</p>
                 ) : (
@@ -482,6 +561,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
                         data-states={geoAttrs.states}
                         data-statewide={geoAttrs.statewide}
                         data-counties={geoAttrs.counties}
+                        data-coverage={geoAttrs.coverage}
                         data-date={resource.data.publishedDate ? new Date(resource.data.publishedDate).getTime() : 0}
                       >
                         <div class="result-main">
@@ -550,6 +630,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
                             data-states={geoAttrs.states}
                             data-statewide={geoAttrs.statewide}
                             data-counties={geoAttrs.counties}
+                            data-coverage={geoAttrs.coverage}
                             data-date={resource.data.publishedDate ? new Date(resource.data.publishedDate).getTime() : 0}
                           >
                             <td class="td-title">
@@ -593,6 +674,26 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
   </div>
 
   <script>
+    import {
+      coverageMatchesPlace,
+      findPlace,
+      placeKind,
+      type PlaceOption,
+      type PlaceScope,
+    } from '@lib/data/placeSearch';
+    import type { CoverageEntry } from '@lib/data/communityFilter';
+    import {
+      boxFromCorners,
+      countiesInBox,
+      coverageMatchesBox,
+      formatBox,
+      parseBox,
+      type Box,
+      type BoxArea,
+      type CountyGeometry,
+      type CountyShape,
+    } from '@lib/data/boxSearch';
+
     // ── Mobile sidebar toggle ──────────────────────────────────────────
     const mobileFilterBtn = document.getElementById('mobile-filter-btn');
     const sidebarEl = document.getElementById('sidebar');
@@ -733,6 +834,341 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
     const splitAttr = (value: string | undefined) => (value ?? '').split('|').filter(Boolean);
 
+    // ── Place search (state, county, or city or town) ─────────────────
+    const placeInput = document.getElementById('place-search-input') as HTMLInputElement | null;
+    const placeList: PlaceOption[] = Array.from(
+      document.querySelectorAll<HTMLOptionElement>('#place-search-options option')
+    ).flatMap((option) => {
+      const geoid = option.dataset.geoid ?? '';
+      const kind = placeKind(geoid);
+      if (!kind) return [];
+      const counties = kind === 'county' ? [geoid] : splitAttr(option.dataset.counties);
+      return [{ kind, geoid, label: option.value, counties }];
+    });
+    let chosenPlace: PlaceOption | null = null;
+
+    function placeScope(): PlaceScope {
+      const checked = filterForm?.querySelector<HTMLInputElement>('input[name="placeScope"]:checked');
+      return checked?.value === 'within' ? 'within' : 'overlap';
+    }
+
+    function setPlaceScope(scope: PlaceScope) {
+      filterForm
+        ?.querySelectorAll<HTMLInputElement>('input[name="placeScope"]')
+        .forEach((radio) => (radio.checked = radio.value === scope));
+    }
+
+    /** Pick the place a typed name means, by code or by name, and show its full name. */
+    function choosePlace(text: string) {
+      const code = text.trim();
+      chosenPlace = placeList.find((p) => p.geoid === code) ?? findPlace(placeList, text);
+      // One area at a time: a place replaces a drawn box.
+      if (chosenPlace) clearBox();
+      if (placeInput) placeInput.value = chosenPlace?.label ?? text;
+      showPlaceHint(Boolean(code) && !chosenPlace);
+    }
+
+    function showPlaceHint(show: boolean) {
+      const hint = document.getElementById('place-search-hint');
+      if (hint) hint.hidden = !show;
+      placeInput?.setAttribute('aria-invalid', String(show));
+    }
+
+    function clearPlace() {
+      chosenPlace = null;
+      if (placeInput) placeInput.value = '';
+      setPlaceScope('overlap');
+      showPlaceHint(false);
+    }
+
+
+    // ── Map search: draw a box, as on data.gov ────────────────────────
+    const mapToggle = document.getElementById('map-search-toggle') as HTMLButtonElement | null;
+    const mapPanel = document.getElementById('map-search-panel') as HTMLElement | null;
+    const mapEl = document.getElementById('map-search-map') as HTMLElement | null;
+    const drawBtn = document.getElementById('map-draw') as HTMLButtonElement | null;
+    const clearBoxBtn = document.getElementById('map-clear') as HTMLButtonElement | null;
+    const mapStatus = document.getElementById('map-search-status') as HTMLElement | null;
+
+    const LOWER_48: [[number, number], [number, number]] = [[24.4, -124.8], [49.4, -66.9]];
+    // Wide enough for Alaska (Aleutians shifted west of -180) and Hawaii, as on /maps.
+    const MAX_BOUNDS: [[number, number], [number, number]] = [[15, -192], [73, -60]];
+    const BOX_COLOR = '#0E7265';
+
+    let chosenBox: BoxArea | null = null;
+    // True while a box from the URL is still being worked out, so the URL keeps it.
+    let boxLoading = false;
+    let countyShapes: Promise<CountyShape[]> | null = null;
+    let mapReady: Promise<MapView> | null = null;
+
+    interface MapView {
+      showBox(area: BoxArea | null, fit: boolean): void;
+      cancelDrawing(): void;
+    }
+
+    function setMapStatus(text: string) {
+      if (mapStatus) mapStatus.textContent = text;
+    }
+
+    function loadLeaflet(): Promise<void> {
+      if ('L' in window) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        document.head.appendChild(css);
+        const script = document.createElement('script');
+        script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('The map could not load. Check your connection and try again.'));
+        document.head.appendChild(script);
+      });
+    }
+
+    interface CountyFeature {
+      id: string | number;
+      properties: { name: string; state: string };
+      geometry: CountyGeometry | null;
+    }
+
+    function loadCounties(): Promise<CountyShape[]> {
+      countyShapes ??= (async () => {
+        const [{ feature }, response] = await Promise.all([
+          import('topojson-client'),
+          fetch(mapEl?.dataset.boundaries ?? ''),
+        ]);
+        if (!response.ok) throw new Error(`The county boundaries could not load (HTTP ${response.status}).`);
+        const topology = await response.json();
+        const collection = feature(topology, topology.objects.counties) as unknown as { features: CountyFeature[] };
+        return collection.features.map((f) => ({
+          geoid: String(f.id),
+          label: `${f.properties.name}, ${f.properties.state}`,
+          geometry: f.geometry,
+        }));
+      })();
+      countyShapes.catch(() => (countyShapes = null));
+      return countyShapes;
+    }
+
+    function openMap(): Promise<MapView> {
+      mapReady ??= loadLeaflet().then(() => buildMap());
+      mapReady.catch(() => (mapReady = null));
+      return mapReady;
+    }
+
+    function buildMap(): MapView {
+      const el = mapEl as HTMLElement;
+      const map = L.map(el, {
+        scrollWheelZoom: false,
+        boxZoom: false,
+        maxBounds: MAX_BOUNDS,
+        maxBoundsViscosity: 1.0,
+        minZoom: 2,
+        zoomSnap: 0.5,
+        preferCanvas: true,
+      });
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS User Community',
+        maxZoom: 16,
+      }).addTo(map);
+      map.fitBounds(LOWER_48);
+      // The panel can change size (the phone filter drawer opening, the window resizing).
+      new ResizeObserver(() => map.invalidateSize()).observe(el);
+
+      const boxStyle = { color: BOX_COLOR, weight: 2, fillColor: BOX_COLOR, fillOpacity: 0.1, interactive: false };
+      let boxLayer: { remove(): void } | null = null;
+      let countyLayer: { remove(): void } | null = null;
+
+      // Drawing: Draw a box turns off panning, then one drag (mouse, pen or finger) makes the box.
+      let drawing = false;
+      let start: [number, number] | null = null;
+      let preview: { setBounds(bounds: unknown): void; remove(): void } | null = null;
+
+      function setDrawing(on: boolean) {
+        drawing = on;
+        start = null;
+        preview?.remove();
+        preview = null;
+        drawBtn?.setAttribute('aria-pressed', String(on));
+        if (drawBtn) drawBtn.textContent = on ? 'Cancel drawing' : 'Draw a box';
+        el.classList.toggle('is-drawing', on);
+        if (on) {
+          map.dragging.disable();
+          map.doubleClickZoom.disable();
+          setMapStatus('Drag across the map to draw a box.');
+        } else {
+          map.dragging.enable();
+          map.doubleClickZoom.enable();
+        }
+      }
+
+      const lngLat = (event: PointerEvent): [number, number] => {
+        const ll = map.mouseEventToLatLng(event);
+        return [ll.lng, ll.lat];
+      };
+
+      el.addEventListener('pointerdown', (event) => {
+        if (!drawing || event.button !== 0) return;
+        if ((event.target as HTMLElement).closest('.leaflet-control')) return;
+        event.preventDefault();
+        el.setPointerCapture(event.pointerId);
+        start = lngLat(event);
+        preview?.remove();
+        preview = L.rectangle([[start[1], start[0]], [start[1], start[0]]], { ...boxStyle, dashArray: '5 5' }).addTo(map);
+      });
+      el.addEventListener('pointermove', (event) => {
+        if (!drawing || !start || !preview) return;
+        const [lng, lat] = lngLat(event);
+        preview.setBounds([[start[1], start[0]], [lat, lng]]);
+      });
+      el.addEventListener('pointerup', (event) => {
+        if (!drawing || !start) return;
+        const from = start;
+        const to = lngLat(event);
+        const a = map.latLngToContainerPoint([from[1], from[0]]);
+        const b = map.latLngToContainerPoint([to[1], to[0]]);
+        start = null;
+        preview?.remove();
+        preview = null;
+        if (Math.abs(a.x - b.x) < 8 || Math.abs(a.y - b.y) < 8) {
+          setMapStatus('That box was too small. Drag across the map to draw one.');
+          return;
+        }
+        setDrawing(false);
+        void chooseBox(boxFromCorners(from, to));
+      });
+      el.addEventListener('pointercancel', () => {
+        start = null;
+        preview?.remove();
+        preview = null;
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && drawing) {
+          setDrawing(false);
+          setMapStatus('');
+        }
+      });
+      drawBtn?.addEventListener('click', () => setDrawing(!drawing));
+
+      return {
+        cancelDrawing: () => setDrawing(false),
+        showBox(area, fit) {
+          boxLayer?.remove();
+          countyLayer?.remove();
+          boxLayer = countyLayer = null;
+          if (!area) return;
+          const { box } = area;
+          const bounds = [[box.south, box.west], [box.north, box.east]];
+          void loadCounties().then((shapes) => {
+            if (chosenBox !== area) return;
+            const features = shapes
+              .filter((county) => area.touched.has(county.geoid) && county.geometry)
+              .map((county) => ({ type: 'Feature', properties: {}, geometry: county.geometry }));
+            countyLayer = L.geoJSON(
+              { type: 'FeatureCollection', features },
+              { style: { color: '#64748B', weight: 1, fillColor: BOX_COLOR, fillOpacity: 0.08 }, interactive: false }
+            ).addTo(map);
+          });
+          boxLayer = L.rectangle(bounds, boxStyle).addTo(map);
+          if (fit) map.fitBounds(bounds, { padding: [12, 12], maxZoom: 10 });
+        },
+      };
+    }
+
+    function showBoxOnMap(area: BoxArea | null, fit = false) {
+      if (!mapReady) return;
+      mapReady.then((view) => view.showBox(area, fit)).catch(() => {});
+    }
+
+    async function setMapOpen(open: boolean) {
+      if (!mapPanel || !mapToggle) return;
+      mapPanel.hidden = !open;
+      mapToggle.setAttribute('aria-expanded', String(open));
+      mapToggle.textContent = open ? 'Hide map' : 'Search on map';
+      if (!open) {
+        mapReady?.then((view) => view.cancelDrawing()).catch(() => {});
+        return;
+      }
+      try {
+        const view = await openMap();
+        view.showBox(chosenBox, true);
+      } catch (error) {
+        setMapStatus((error as Error).message);
+      }
+    }
+
+    const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+
+    /** Filter to a drawn box: find the counties it covers, then show it on the map. */
+    async function chooseBox(box: Box, fit = false) {
+      boxLoading = true;
+      setMapStatus('Finding the counties in your box...');
+      try {
+        const area = countiesInBox(await loadCounties(), box);
+        // One area at a time: a box replaces a chosen place, but keeps the overlap or inside choice.
+        chosenPlace = null;
+        if (placeInput) placeInput.value = '';
+        showPlaceHint(false);
+        chosenBox = area;
+        if (clearBoxBtn) clearBoxBtn.disabled = false;
+        setMapStatus(
+          area.touched.size === 0
+            ? "Your box doesn't touch any U.S. county. Try drawing it over land."
+            : `Your box touches ${plural(area.touched.size, 'county', 'counties')}: ${area.label}.`
+        );
+        showBoxOnMap(area, fit);
+      } catch (error) {
+        setMapStatus((error as Error).message);
+      } finally {
+        boxLoading = false;
+      }
+      applyFilters();
+    }
+
+    function clearBox() {
+      if (!chosenBox) return;
+      chosenBox = null;
+      if (clearBoxBtn) clearBoxBtn.disabled = true;
+      setMapStatus('');
+      showBoxOnMap(null);
+    }
+
+    /** Keep ?box= (and its ?placeScope=) in the address bar, so a drawn box can be shared. */
+    function syncBoxUrl() {
+      if (boxLoading) return;
+      const url = new URL(window.location.href);
+      if (!chosenBox && !url.searchParams.has('box')) return;
+      if (chosenBox) {
+        url.searchParams.set('box', formatBox(chosenBox.box));
+        if (placeScope() === 'within') url.searchParams.set('placeScope', 'within');
+        else url.searchParams.delete('placeScope');
+      } else {
+        url.searchParams.delete('box');
+        url.searchParams.delete('placeScope');
+      }
+      history.replaceState(history.state, '', url.toString());
+    }
+
+    mapToggle?.addEventListener('click', () => void setMapOpen(mapPanel?.hidden ?? true));
+    clearBoxBtn?.addEventListener('click', () => {
+      clearBox();
+      applyFilters();
+    });
+
+    const coverageCache: WeakMap<HTMLElement, CoverageEntry[]> = new WeakMap();
+    function coverageOf(el: HTMLElement): CoverageEntry[] {
+      let coverage = coverageCache.get(el);
+      if (!coverage) {
+        try {
+          coverage = JSON.parse(el.dataset.coverage || '[]') as CoverageEntry[];
+        } catch {
+          coverage = [];
+        }
+        coverageCache.set(el, coverage);
+      }
+      return coverage;
+    }
+
     function checkboxes(name: FilterName): HTMLInputElement[] {
       return Array.from(filterForm?.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`) ?? []);
     }
@@ -745,7 +1181,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
       activeFilterList.replaceChildren();
 
-      function addChip(name: FilterName | 'q', value: string, label: string) {
+      function addChip(name: FilterName | 'q' | 'place' | 'box', value: string, label: string) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'active-filter-chip';
@@ -758,6 +1194,14 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
       const query = searchInput?.value.trim() ?? '';
       if (query) addChip('q', query, `Search: ${query}`);
+      if (chosenPlace) {
+        const inside = placeScope() === 'within' ? ', only inside' : '';
+        addChip('place', chosenPlace.geoid, `Place: ${chosenPlace.label}${inside}`);
+      }
+      if (chosenBox) {
+        const inside = placeScope() === 'within' ? ', only inside' : '';
+        addChip('box', formatBox(chosenBox.box), `Map area: ${chosenBox.label}${inside}`);
+      }
 
       const labels: Record<FilterName, string> = {
         state: 'State',
@@ -787,6 +1231,9 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       ptags: string[];
       states: string[];
       counties: string[];
+      place: PlaceOption | null;
+      box: BoxArea | null;
+      placeScope: PlaceScope;
     }
 
     function matchesFilters(el: HTMLElement, f: Filters) {
@@ -818,7 +1265,10 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
           return elStatewide.includes(state) || chosen.some((c) => elCounties.includes(c));
         });
 
-      return okSearch && okTheme && okPed && okGeo;
+      const okPlace = !f.place || coverageMatchesPlace(coverageOf(el), f.place, f.placeScope);
+      const okBox = !f.box || coverageMatchesBox(coverageOf(el), f.box, f.placeScope);
+
+      return okSearch && okTheme && okPed && okGeo && okPlace && okBox;
     }
 
     function relevance(el: HTMLElement, q: string) {
@@ -835,6 +1285,9 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
         ptags: checkedValues('pedagogicalTag'),
         states: checkedValues('state'),
         counties: checkedValues('county'),
+        place: chosenPlace,
+        box: chosenBox,
+        placeScope: placeScope(),
       };
       const sort = sortSelect?.value ?? 'relevance';
 
@@ -867,6 +1320,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
       updateCatalogCount();
       renderActiveFilters();
+      syncBoxUrl();
     }
 
     function updateCatalogCount() {
@@ -954,6 +1408,23 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       applyFilters();
     });
 
+    // The form's change listener runs applyFilters after this one picks the place.
+    placeInput?.addEventListener('change', () => choosePlace(placeInput.value));
+    placeInput?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      choosePlace(placeInput.value);
+      applyFilters();
+    });
+    placeInput?.addEventListener('input', () => {
+      if (placeInput.value.trim() !== '') return;
+      showPlaceHint(false);
+      if (chosenPlace) {
+        chosenPlace = null;
+        applyFilters();
+      }
+    });
+
     searchForm?.addEventListener('submit', (e) => { e.preventDefault(); applyFilters(); });
     searchInput?.addEventListener('input', applyFilters);
     sortSelect?.addEventListener('change', applyFilters);
@@ -977,6 +1448,11 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
       if (name === 'q') {
         if (searchInput) searchInput.value = '';
+      } else if (name === 'place') {
+        clearPlace();
+      } else if (name === 'box') {
+        clearBox();
+        setPlaceScope('overlap');
       } else if (name && isFilterName(name)) {
         const checkbox = checkboxes(name).find((cb) => cb.value === value);
         if (checkbox) {
@@ -997,6 +1473,8 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
     function clearAllFilters() {
       if (searchInput) searchInput.value = '';
+      clearPlace();
+      clearBox();
       filterForm
         ?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
         .forEach((cb) => {
@@ -1012,7 +1490,8 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
     clearAllBtn?.addEventListener('click', clearAllFilters);
 
-    // Initial state from URL params (?q=, ?sort=, ?theme=, ?pedagogicalTag=, ?state=, ?county=State::County)
+    // Initial state from URL params (?q=, ?sort=, ?theme=, ?pedagogicalTag=, ?state=, ?county=State::County,
+    // ?place=<state, county or city code, or a name>, ?box=west,south,east,north, ?placeScope=within)
     const initParams = new URLSearchParams(window.location.search);
     if (searchInput) searchInput.value = initParams.get('q') ?? '';
     const initSort = initParams.get('sort') ?? '';
@@ -1020,7 +1499,19 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
     (['state', 'county', 'theme', 'pedagogicalTag'] as FilterName[]).forEach((name) => {
       initParams.getAll(name).forEach((value) => selectFilter(name, value.trim()));
     });
+    const initPlace = initParams.get('place');
+    const initBox = initPlace ? null : parseBox(initParams.get('box'));
+    if (initPlace) {
+      choosePlace(initPlace);
+      if (chosenPlace && initParams.get('placeScope') === 'within') setPlaceScope('within');
+    }
+    if (initBox && initParams.get('placeScope') === 'within') setPlaceScope('within');
+    if (initBox) boxLoading = true;
     applyFilters();
+    if (initBox) {
+      void setMapOpen(true);
+      void chooseBox(initBox, true);
+    }
   </script>
 
   <style>
@@ -1258,6 +1749,139 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       font-size: var(--font-size-base);
       font-weight: 700;
       color: var(--color-text);
+    }
+
+    .place-search {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+      margin-bottom: var(--space-2);
+    }
+
+    .place-search-label {
+      font-size: var(--font-size-sm);
+      font-weight: 600;
+      color: var(--color-text);
+    }
+
+    .place-search-input {
+      width: 100%;
+      min-height: 44px; /* a comfortable tap target on phones */
+      padding: var(--space-2) var(--space-3);
+      font-size: 16px; /* 16px or more keeps iOS Safari from zooming in */
+      border: 1px solid var(--color-border, #C9D6D2);
+      border-radius: var(--radius-md);
+      background: #FFFFFF;
+      color: var(--color-text);
+    }
+
+    .place-search-input:focus-visible {
+      outline: 2px solid #005B56;
+      outline-offset: 1px;
+    }
+
+    .place-search-hint {
+      margin: 0;
+      font-size: var(--font-size-sm);
+      color: #8A1C1C;
+    }
+
+    /* Search on map: a small Leaflet map with Draw a box, like data.gov's. */
+    .map-search {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    .map-search-toggle,
+    .map-search-button {
+      min-height: 44px;
+      padding: var(--space-2) var(--space-3);
+      border: 1px solid #005B56;
+      border-radius: var(--radius-md);
+      background: #FFFFFF;
+      color: #005B56;
+      font-size: var(--font-size-sm);
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .map-search-toggle:hover,
+    .map-search-button:hover:not(:disabled) {
+      background: #E6F2EF;
+      color: #003F3B;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .map-search-button[aria-pressed='true'] {
+      background: #005B56;
+      color: #FFFFFF;
+    }
+
+    .map-search-button:disabled {
+      border-color: var(--color-border, #C9D6D2);
+      color: var(--color-text-dim);
+      cursor: default;
+    }
+
+    .map-search-panel {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    .map-search-panel[hidden] {
+      display: none;
+    }
+
+    .map-search-map {
+      height: 260px;
+      border: 1px solid var(--color-border, #C9D6D2);
+      border-radius: var(--radius-md);
+      background: #EEF2F1;
+    }
+
+    /* While drawing, a drag draws instead of panning, and a finger drag doesn't scroll the page. */
+    .map-search-map.is-drawing {
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .map-search-map.is-drawing :global(.leaflet-grab),
+    .map-search-map.is-drawing :global(.leaflet-interactive) {
+      cursor: crosshair;
+    }
+
+    .map-search-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--space-2);
+    }
+
+    .map-search-status {
+      margin: 0;
+      font-size: var(--font-size-sm);
+      color: var(--color-text-dim);
+    }
+
+    .map-search-status:empty {
+      display: none;
+    }
+
+    .place-scope {
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+
+    .place-scope-legend {
+      padding: 0;
+      margin-bottom: var(--space-1);
+      font-size: var(--font-size-sm);
+      color: var(--color-text-dim);
     }
 
     .filter-empty {

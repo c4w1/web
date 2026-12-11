@@ -241,3 +241,40 @@ test('unknownCoverageFips checks tract and zip codes and their counties', () => 
     ['tract 4709300460', 'tract 47093004600', 'tract 47999004600', 'zip 37919', 'zip 00601', 'zip 3791']
   );
 });
+
+// Farragut, TN lies in Knox County and (in this stand-in) Davidson County.
+const knoxville = { level: 'place' as const, geoid: '4740000', name: 'Knoxville city', counties: ['47093'] };
+const farragut = { level: 'place' as const, geoid: '4725760', name: 'Farragut town', counties: ['47093', '47037'] };
+const cities: CoverageDataset = { id: 'cities', title: 'City Data', coverage: [knoxville, farragut] };
+
+test('city coverage shades each county the city lies in, and is listed as local data', () => {
+  assert.deepEqual([...expandCoverage([farragut], index)].sort(), ['47037', '47093']);
+  assert.deepEqual(
+    datasetsForCounty('47093', [national1, tennessee, knox, cities], index).map((d) => d.id),
+    ['cities', 'knox-health', 'tri-tn', 'census-county']
+  );
+});
+
+test('city coverage labels', () => {
+  assert.equal(coverageLabel([knoxville], index), 'Knoxville city, TN');
+  assert.equal(coverageLabel([knox.coverage[0], knoxville], index), 'Knox County, TN; Knoxville city, TN');
+  assert.equal(coverageInCounty([knoxville], '47093', index), 'Knoxville city, TN');
+  assert.equal(coverageInCounty([farragut], '47037', index), 'Farragut town, TN, which crosses into other counties');
+});
+
+test('unknownCoverageFips checks city codes and their counties', () => {
+  assert.deepEqual(unknownCoverageFips([cities], index), []);
+  const bad: CoverageDataset = {
+    id: 'bad-city',
+    title: 'Bad',
+    coverage: [
+      { level: 'place', geoid: '40000', name: 'Short', counties: ['47093'] }, // 5 digits
+      { level: 'place', geoid: '4740000', name: 'Knoxville city' }, // no counties
+      { level: 'place', geoid: '4740000', name: 'Wrong state', counties: ['21111'] }, // county in another state
+    ],
+  };
+  assert.deepEqual(
+    unknownCoverageFips([bad], index).map((u) => u.level + ' ' + u.geoid),
+    ['place 40000', 'place 4740000', 'place 4740000']
+  );
+});

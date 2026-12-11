@@ -312,3 +312,18 @@ test('unreviewed (or missing) keeps the legacy behavior', () => {
     assert.equal(canAudienceAccess(entry({ studentSuitability: s }), 'student'), true);
   }
 });
+
+// A city or town lists the counties it lies in, from the backend export.
+const knoxville = { level: 'place' as const, geoid: '4740000', name: 'Knoxville city', counties: ['47093'] };
+const nashville = { level: 'place' as const, geoid: '4752006', name: 'Nashville-Davidson metropolitan government (balance)', counties: ['47037'] };
+
+test('coverage: a city matches the library of each county it lies in', () => {
+  assert.equal(matchesCommunity(covered([knoxville], 'place'), knox), true);
+  assert.equal(matchesCommunity(covered([knoxville], 'place'), davidson), false);
+  assert.equal(matchesCommunity(covered([nashville], 'place'), davidson), true);
+  // Statewide data for every city resolves below the county.
+  assert.equal(matchesCommunity(covered([{ level: 'state', geoid: '47' }], 'place'), knox), true);
+  assert.deepEqual(entryCounties(knoxville), ['47093']);
+  assert.deepEqual(entryCounties({ level: 'place', geoid: '4740000' }), []);
+  assert.equal(granularityLabel('place'), 'city or town');
+});

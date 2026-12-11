@@ -8,6 +8,7 @@ const COVERAGE_GEOID = {
   nation: /^US$/,
   state: /^\d{2}$/,
   county: /^\d{5}$/,
+  place: /^\d{7}$/,
   tract: /^\d{11}$/,
   zip: /^\d{5}$/,
 } as const;
@@ -41,22 +42,27 @@ const masterLibraryCollection = defineCollection({
     // Canonical fields from the SQLite export (see backend database/schema.sql).
     // 'unreviewed' uses the legacy student heuristics in communityFilter.ts.
     studentSuitability: z.enum(['suitable', 'not_suitable', 'unreviewed']).default('unreviewed'),
-    granularity: z.enum(['nation', 'state', 'county', 'tract', 'zip', 'point']).optional(),
-    // Tract and zip (ZCTA) entries carry the counties they lie in, from the backend
-    // export's Census crosswalk; see docs/technical/coverage-and-boundaries.md.
+    granularity: z.enum(['nation', 'state', 'county', 'place', 'tract', 'zip', 'point']).optional(),
+    // Place (city or town), tract and zip (ZCTA) entries carry the counties they lie in,
+    // from the backend export's Census crosswalks, and a place carries its Census name;
+    // see docs/technical/coverage-and-boundaries.md.
     coverage: z
       .array(
         z
           .object({
-            level: z.enum(['nation', 'state', 'county', 'tract', 'zip']),
+            level: z.enum(['nation', 'state', 'county', 'place', 'tract', 'zip']),
             geoid: z.string(),
+            name: z.string().min(1).optional(),
             counties: z.array(z.string().regex(/^\d{5}$/)).min(1).optional(),
           })
           .refine((c) => COVERAGE_GEOID[c.level].test(c.geoid), {
-            message: 'geoid must be US, a 2-digit state, 5-digit county, 11-digit tract or 5-digit ZCTA code',
+            message: 'geoid must be US, a 2-digit state, 5-digit county, 7-digit place, 11-digit tract or 5-digit ZCTA code',
           })
-          .refine((c) => (c.level === 'tract' || c.level === 'zip') === Boolean(c.counties), {
-            message: 'tract and zip coverage need `counties`; other levels must not have it',
+          .refine((c) => ['place', 'tract', 'zip'].includes(c.level) === Boolean(c.counties), {
+            message: 'place, tract and zip coverage need `counties`; other levels must not have it',
+          })
+          .refine((c) => (c.level === 'place') === Boolean(c.name), {
+            message: 'place coverage needs a `name`; other levels must not have it',
           })
       )
       .default([]),

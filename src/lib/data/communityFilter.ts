@@ -34,42 +34,49 @@ export interface CatalogEntryData {
   sensitive?: boolean;
   /** Canonical (SQLite) student classification; 'unreviewed' uses the legacy fallback. */
   studentSuitability?: StudentSuitability;
-  /** Places the dataset describes: nation, states, counties, census tracts or ZCTAs. */
+  /** Places the dataset describes: nation, states, counties, cities and towns, census tracts or ZCTAs. */
   coverage?: CoverageEntry[];
   /** Finest geographic level the data resolves to. */
   granularity?: Granularity;
 }
 
 export type StudentSuitability = 'suitable' | 'not_suitable' | 'unreviewed';
-export type Granularity = 'nation' | 'state' | 'county' | 'tract' | 'zip' | 'point';
-export type CoverageLevel = 'nation' | 'state' | 'county' | 'tract' | 'zip';
+export type Granularity = 'nation' | 'state' | 'county' | 'place' | 'tract' | 'zip' | 'point';
+export type CoverageLevel = 'nation' | 'state' | 'county' | 'place' | 'tract' | 'zip';
 export interface CoverageEntry {
   level: CoverageLevel;
-  /** 'US', 2-digit state FIPS, 5-digit county FIPS, 11-digit tract GEOID, or 5-digit ZCTA (level 'zip'). */
-  geoid: string;
   /**
-   * Tract and zip entries only: the counties the place lies in, from the backend export.
-   * A tract's county is its first 5 digits; a ZCTA's come from the backend's Census
-   * ZCTA-to-county crosswalk (data/reference/zcta-county.json), largest share first.
+   * 'US', 2-digit state FIPS, 5-digit county FIPS, 7-digit Census place GEOID (a city or
+   * town: state FIPS + place FIPS), 11-digit tract GEOID, or 5-digit ZCTA (level 'zip').
+   */
+  geoid: string;
+  /** Place entries only: the Census name, e.g. 'Knoxville city'. */
+  name?: string;
+  /**
+   * Place, tract and zip entries only: the counties the area lies in, from the backend
+   * export. A tract's county is its first 5 digits; a place's come from the backend's
+   * data/reference/place-county.json, and a ZCTA's from its Census ZCTA-to-county
+   * crosswalk (data/reference/zcta-county.json), largest share first.
    */
   counties?: string[];
 }
 
 /** Levels fine enough to show county-level data for a community. */
-const COUNTY_RESOLVABLE: readonly Granularity[] = ['county', 'tract', 'zip', 'point'];
+const COUNTY_RESOLVABLE: readonly Granularity[] = ['county', 'place', 'tract', 'zip', 'point'];
 
 /**
- * County FIPS codes a single county, tract or zip coverage entry lies in.
+ * County FIPS codes a single county, place, tract or zip coverage entry lies in.
  * Nation and state entries return [] (they cover whole areas; see matchesCommunity).
  */
 export function entryCounties(entry: CoverageEntry): string[] {
   if (entry.level === 'county') return [entry.geoid];
   if (entry.level === 'tract') return entry.counties ?? [entry.geoid.slice(0, 5)];
-  if (entry.level === 'zip') return entry.counties ?? [];
+  if (entry.level === 'zip' || entry.level === 'place') return entry.counties ?? [];
   return [];
 }
 
 const GRANULARITY_LABELS: Partial<Record<Granularity, string>> = {
+  place: 'city or town',
   tract: 'census tract',
   zip: 'ZIP code (ZCTA)',
 };
@@ -125,10 +132,10 @@ export function communityGeoKeys(community: CommunityGeo): string[] {
  * Whether a catalog entry belongs in a community's catalog.
  *
  * Entries with canonical coverage (everything from the SQLite export):
- *   1. coverage includes the community's county, or a tract or ZCTA in it -> include.
+ *   1. coverage includes the community's county, or a city, tract or ZCTA in it -> include.
  *      A ZCTA that crosses county lines counts for every county it lists;
  *   2. coverage includes its state or the nation AND the data resolves to county
- *      level or finer (county, tract, zip, point) -> include;
+ *      level or finer (county, place, tract, zip, point) -> include;
  *   3. otherwise exclude (e.g. state-only or national-only data, or tracts and
  *      ZCTAs only in other counties).
  * Entries without coverage (hand-written guides and tools) fall back to tag matching.
