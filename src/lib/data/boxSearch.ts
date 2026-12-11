@@ -61,6 +61,18 @@ export interface BoxArea {
   statesInside: Set<string>;
   /** Short name for the chip, e.g. "Knox County, TN and 4 more counties". */
   label: string;
+  /** Datasets matched by shape in the database, when that search answered. */
+  shapes?: ShapeMatches | null;
+}
+
+/** What /api/geo/search returns for a box: dataset ids, matched by their shapes. */
+export interface ShapeMatches {
+  /** Datasets the database can place; any other dataset falls back to county codes. */
+  known: Set<string>;
+  /** Datasets whose area overlaps the box (national data always does). */
+  overlap: Set<string>;
+  /** Datasets whose area lies wholly inside the box. */
+  within: Set<string>;
 }
 
 /** The box two corners make, whichever way they were dragged. */

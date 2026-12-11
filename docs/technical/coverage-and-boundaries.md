@@ -249,8 +249,11 @@ or when the page opens with `?box=`. The logic is in `src/lib/data/boxSearch.ts`
 | County | the box touches it | the box holds all of it |
 | City, tract or ZIP | the box touches a county it lies in | the box touches every county it lies in |
 
-- Cities, tracts and ZIPs have no shapes here, so their counties stand in for them. Real shapes
-  (PostGIS) would make small areas exact.
+- Cities, tracts and ZIPs have no shapes here, so their counties stand in for them.
+- **Shapes in the database:** when the site has Netlify Database, the page first asks
+  `/api/geo/search`, which matches by real shapes (PostGIS), including a dataset's own shape
+  for areas smaller than a county. This table is the fallback. See
+  [geo-shapes-db.md](geo-shapes-db.md).
 - A box over open water touches no county, so nothing matches, national data included.
 - **URL:** `?box=west,south,east,north` in degrees (for example
   `?box=-84.3,35.7,-83.6,36.3&placeScope=within`). The page keeps the address bar up to date,

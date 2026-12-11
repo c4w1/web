@@ -562,6 +562,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
                         data-statewide={geoAttrs.statewide}
                         data-counties={geoAttrs.counties}
                         data-coverage={geoAttrs.coverage}
+                        data-source-id={resource.data.sourceId ?? ''}
                         data-date={resource.data.publishedDate ? new Date(resource.data.publishedDate).getTime() : 0}
                       >
                         <div class="result-main">
@@ -631,6 +632,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
                             data-statewide={geoAttrs.statewide}
                             data-counties={geoAttrs.counties}
                             data-coverage={geoAttrs.coverage}
+                            data-source-id={resource.data.sourceId ?? ''}
                             data-date={resource.data.publishedDate ? new Date(resource.data.publishedDate).getTime() : 0}
                           >
                             <td class="td-title">
@@ -692,6 +694,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       type BoxArea,
       type CountyGeometry,
       type CountyShape,
+      type ShapeMatches,
     } from '@lib/data/boxSearch';
 
     // ── Mobile sidebar toggle ──────────────────────────────────────────
@@ -1099,22 +1102,45 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
     const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
+    /**
+     * Ask the database which datasets a box overlaps and holds whole, by shape. Returns null
+     * when the search isn't there (local dev, no database, an error), and the county math is
+     * used instead.
+     */
+    async function shapeMatches(box: Box): Promise<ShapeMatches | null> {
+      try {
+        const res = await fetch(`/api/geo/search?box=${encodeURIComponent(formatBox(box))}`);
+        if (!res.ok) return null;
+        const body = await res.json();
+        if (!Array.isArray(body?.known)) return null;
+        return {
+          known: new Set(body.known),
+          overlap: new Set(body.overlap),
+          within: new Set(body.within),
+        };
+      } catch {
+        return null;
+      }
+    }
+
     /** Filter to a drawn box: find the counties it covers, then show it on the map. */
     async function chooseBox(box: Box, fit = false) {
       boxLoading = true;
       setMapStatus('Finding the counties in your box...');
       try {
-        const area = countiesInBox(await loadCounties(), box);
+        const area: BoxArea = countiesInBox(await loadCounties(), box);
+        area.shapes = await shapeMatches(box);
         // One area at a time: a box replaces a chosen place, but keeps the overlap or inside choice.
         chosenPlace = null;
         if (placeInput) placeInput.value = '';
         showPlaceHint(false);
         chosenBox = area;
         if (clearBoxBtn) clearBoxBtn.disabled = false;
+        const how = area.shapes ? ' Datasets are matched by their shapes.' : '';
         setMapStatus(
           area.touched.size === 0
             ? "Your box doesn't touch any U.S. county. Try drawing it over land."
-            : `Your box touches ${plural(area.touched.size, 'county', 'counties')}: ${area.label}.`
+            : `Your box touches ${plural(area.touched.size, 'county', 'counties')}: ${area.label}.${how}`
         );
         showBoxOnMap(area, fit);
       } catch (error) {
@@ -1236,6 +1262,15 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       placeScope: PlaceScope;
     }
 
+    /** A dataset the database knows is matched by its shape; any other by its county codes. */
+    function boxMatches(el: HTMLElement, area: BoxArea, scope: PlaceScope) {
+      const id = el.dataset.sourceId ?? '';
+      if (area.shapes && id && area.shapes.known.has(id)) {
+        return (scope === 'within' ? area.shapes.within : area.shapes.overlap).has(id);
+      }
+      return coverageMatchesBox(coverageOf(el), area, scope);
+    }
+
     function matchesFilters(el: HTMLElement, f: Filters) {
       const elThemes = splitAttr(el.dataset.themes);
       const elPed = splitAttr(el.dataset.pedagogical);
@@ -1266,7 +1301,7 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
         });
 
       const okPlace = !f.place || coverageMatchesPlace(coverageOf(el), f.place, f.placeScope);
-      const okBox = !f.box || coverageMatchesBox(coverageOf(el), f.box, f.placeScope);
+      const okBox = !f.box || boxMatches(el, f.box, f.placeScope);
 
       return okSearch && okTheme && okPed && okGeo && okPlace && okBox;
     }

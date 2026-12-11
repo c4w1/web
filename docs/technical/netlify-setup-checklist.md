@@ -47,6 +47,9 @@ These are settings that code can't change. Do them in this order.
 
    - Or `npm run db:seed -- --dry-run --editor <email>` and paste the SQL into the database
      console.
+   - Optional, for map search by city, tract or ZIP shape: `npm run db:seed:shapes` with the
+     same connection string. State and county shapes load on their own. See
+     [geo-shapes-db.md](geo-shapes-db.md).
 9. **Remove variables the old portal used:** `LIBRARIAN_GITHUB_TOKEN`, `LIBRARIAN_GITHUB_REPO`,
    `LIBRARIAN_GITHUB_BRANCH`, `LIBRARIAN_IDENTITY_URL`. Revoke that GitHub token. The Blobs store
    `librarians` can be deleted once step 8 is done.

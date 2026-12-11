@@ -9,11 +9,12 @@
     "sync:backend-yaml": "node scripts/sync-backend-yaml.mjs",
     "check:backend-yaml": "node scripts/check-backend-yaml-sync.mjs",
     "sync:catalog": "node scripts/sync-catalog-from-backend.mjs",
+    "sync:geo-db": "node scripts/sync-geo-db.mjs",
     "backend:import": "node scripts/import-backend-sqlite.mjs",
     "backend:pipeline": "node scripts/run-backend-pipeline.mjs",
     "check:geo": "node scripts/check-geo-vocabulary.mjs",
     "sync:previews": "node scripts/sync-backend-previews.mjs",
-    "prebuild": "npm run sync:backend-yaml && npm run check:backend-yaml && npm run sync:catalog && npm run check:geo && npm run sync:previews",
+    "prebuild": "npm run sync:backend-yaml && npm run check:backend-yaml && npm run sync:catalog && npm run sync:geo-db && npm run check:geo && npm run sync:previews",
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
@@ -25,6 +26,7 @@
     "check": "npm run lint && npm test && npm run build",
     "geo:boundaries": "node scripts/build-geo-boundaries.mjs",
     "db:seed": "node scripts/seed-communities.mjs",
+    "db:seed:shapes": "node scripts/seed-geo-shapes.mjs",
     "test:e2e": "playwright test"
   },
   "repository": {
