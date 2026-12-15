@@ -496,6 +496,9 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
                 <button type="button" class="reset-link" id="catalog-reset-btn">Reset</button>
               </div>
             </form>
+            <button type="button" class="sidebar-done" id="sidebar-done">
+              Show <span id="sidebar-done-count">{sortedResources.length}</span> resources
+            </button>
           </aside>
         </div>
 
@@ -710,6 +713,8 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
     mobileFilterBtn?.addEventListener('click', openSidebar);
     sidebarClose?.addEventListener('click', closeSidebar);
+    // On a phone the filters cover the page, so this button shows the count and goes back to the list.
+    document.getElementById('sidebar-done')?.addEventListener('click', closeSidebar);
 
     // ── View toggle (list / grid / table) ─────────────────────────────
     const section = document.getElementById('results-section');
@@ -1015,15 +1020,22 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       let countyLayer: { remove(): void } | null = null;
 
       // Drawing: Draw a box turns off panning, then one drag (mouse, pen or finger) makes the box.
+      // One finger draws; a second finger (a pinch) drops the box in progress so the map can zoom.
       let drawing = false;
       let start: [number, number] | null = null;
+      let drawPointer: number | null = null;
       let preview: { setBounds(bounds: unknown): void; remove(): void } | null = null;
+
+      function dropPreview() {
+        start = null;
+        drawPointer = null;
+        preview?.remove();
+        preview = null;
+      }
 
       function setDrawing(on: boolean) {
         drawing = on;
-        start = null;
-        preview?.remove();
-        preview = null;
+        dropPreview();
         drawBtn?.setAttribute('aria-pressed', String(on));
         if (drawBtn) drawBtn.textContent = on ? 'Cancel drawing' : 'Draw a box';
         el.classList.toggle('is-drawing', on);
@@ -1045,26 +1057,29 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       el.addEventListener('pointerdown', (event) => {
         if (!drawing || event.button !== 0) return;
         if ((event.target as HTMLElement).closest('.leaflet-control')) return;
+        if (drawPointer !== null && drawPointer !== event.pointerId) {
+          dropPreview();
+          return;
+        }
         event.preventDefault();
         el.setPointerCapture(event.pointerId);
+        drawPointer = event.pointerId;
         start = lngLat(event);
         preview?.remove();
         preview = L.rectangle([[start[1], start[0]], [start[1], start[0]]], { ...boxStyle, dashArray: '5 5' }).addTo(map);
       });
       el.addEventListener('pointermove', (event) => {
-        if (!drawing || !start || !preview) return;
+        if (!drawing || !start || !preview || event.pointerId !== drawPointer) return;
         const [lng, lat] = lngLat(event);
         preview.setBounds([[start[1], start[0]], [lat, lng]]);
       });
       el.addEventListener('pointerup', (event) => {
-        if (!drawing || !start) return;
+        if (!drawing || !start || event.pointerId !== drawPointer) return;
         const from = start;
         const to = lngLat(event);
         const a = map.latLngToContainerPoint([from[1], from[0]]);
         const b = map.latLngToContainerPoint([to[1], to[0]]);
-        start = null;
-        preview?.remove();
-        preview = null;
+        dropPreview();
         if (Math.abs(a.x - b.x) < 8 || Math.abs(a.y - b.y) < 8) {
           setMapStatus('That box was too small. Drag across the map to draw one.');
           return;
@@ -1072,10 +1087,8 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
         setDrawing(false);
         void chooseBox(boxFromCorners(from, to));
       });
-      el.addEventListener('pointercancel', () => {
-        start = null;
-        preview?.remove();
-        preview = null;
+      el.addEventListener('pointercancel', (event) => {
+        if (event.pointerId === drawPointer) dropPreview();
       });
       document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && drawing) {
@@ -1368,6 +1381,8 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
         if (audiences.includes(audience) && !card.classList.contains('filtered-out')) count++;
       });
       resourceCountEl.innerHTML = `<strong>${count}</strong> resources`;
+      const doneCount = document.getElementById('sidebar-done-count');
+      if (doneCount) doneCount.textContent = String(count);
     }
 
     // ── Filter sidebar: expand / collapse ─────────────────────────────
@@ -1451,7 +1466,17 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       choosePlace(placeInput.value);
       applyFilters();
     });
-    placeInput?.addEventListener('input', () => {
+    placeInput?.addEventListener('input', (event) => {
+      // Picking a suggestion on a phone only fires change once the keyboard closes, so use it now.
+      if ((event as InputEvent).inputType === 'insertReplacementText' || !(event as InputEvent).inputType) {
+        const picked = placeInput.value.trim().toLowerCase();
+        if (picked && placeList.some((p) => p.label.toLowerCase() === picked)) {
+          choosePlace(placeInput.value);
+          applyFilters();
+          placeInput.blur();
+          return;
+        }
+      }
       if (placeInput.value.trim() !== '') return;
       showPlaceHint(false);
       if (chosenPlace) {
@@ -1753,6 +1778,23 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
       }
 
       .sidebar.open { display: grid; }
+
+      .sidebar-done { display: block; }
+    }
+
+    .sidebar-done {
+      display: none;
+      position: sticky;
+      bottom: 0;
+      min-height: 48px;
+      width: 100%;
+      border: none;
+      border-radius: var(--radius-md);
+      background: #005B56;
+      color: #FFFFFF;
+      font-size: var(--font-size-base);
+      font-weight: 600;
+      cursor: pointer;
     }
 
     .sidebar h2 {
@@ -1874,9 +1916,16 @@ function getPreviewHref(resource: (typeof resources)[number]): string {
 
     .map-search-map {
       height: 260px;
+      /* Keep Leaflet's own stacking (panes at 400, controls at 1000) inside the map. */
+      isolation: isolate;
       border: 1px solid var(--color-border, #C9D6D2);
       border-radius: var(--radius-md);
       background: #EEF2F1;
+    }
+
+    /* On a phone the filters fill the screen, so the map gets more room for a finger to draw. */
+    @media (max-width: 1023px) {
+      .map-search-map { height: min(55vh, 420px); }
     }
 
     /* While drawing, a drag draws instead of panning, and a finger drag doesn't scroll the page. */
